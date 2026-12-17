@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TellyFinder</title>
+<style>
+:root{--bg:#081424;--card:#10243b;--tx:#e8f1fa;--mu:#a9c3dc;--ac:#7cc8f5;--ok:#5fd39a;--bad:#ff7b72}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:18px system-ui,sans-serif;padding:14px;max-width:560px;margin-inline:auto}
+h1{font-size:22px;margin:0 0 10px}.card{background:var(--card);border-radius:14px;padding:14px;margin-bottom:12px}
+label{display:block;color:var(--mu);font-size:15px;margin:8px 0 4px}
+input,select,button{width:100%;font:inherit;padding:10px;border-radius:10px;border:1px solid #3b5878;background:#0b1a2c;color:var(--tx)}
+button{background:var(--ac);color:#081424;font-weight:700;border:0;margin-top:12px}
+button.s{background:#1d3550;color:var(--tx);font-weight:400;margin-top:0;padding:8px 12px;width:auto}
+button.d{background:#4a1f24;color:#ffd5d1;margin-top:0;padding:8px 12px;width:auto}
+.row{display:flex;gap:10px}.row>*{flex:1}.tabs{display:flex;gap:8px;margin-bottom:12px}.tabs button{margin:0}
+.tabs button.off{background:#1d3550;color:var(--mu);font-weight:400}
+.bar{height:16px;background:#1d3550;border-radius:8px;overflow:hidden;margin:4px 0 10px}.bar i{display:block;height:100%;width:0;background:var(--ac);transition:width .3s}
+.big{font-size:28px;font-weight:700}.pill{display:inline-block;padding:3px 12px;border-radius:20px;font-size:15px}
+.tp{display:flex;gap:8px;align-items:center;padding:9px 0;border-top:1px solid #1d3550}.tp .v{flex:1;display:flex;gap:12px;align-items:baseline}
+.tp .v b{font-size:21px}.tp input,.tp select{padding:7px;width:auto;min-width:0;flex:1}
+pre{white-space:pre-wrap;color:var(--mu);font-size:13px;max-height:180px;overflow:auto}
+</style></head><body>
+<h1>TellyFinder <span id="conn" class="pill" style="background:#3b1d1d">غير متصل</span></h1>
+<div class="tabs"><button id="b1">الضبط</button><button id="b2" class="off">الترددات</button></div>
+
+<div id="t1">
+<div class="card">
+ <div>الإشارة <b id="vs">-</b></div><div class="bar"><i id="bs"></i></div>
+ <div>الجودة SNR <b id="vq">-</b></div><div class="bar"><i id="bq" style="background:var(--ok)"></i></div>
+ <div class="row"><div>BER <b id="vb">-</b></div><div class="big" id="lk">—</div></div>
+</div>
+<div class="card">
+ <label>القمر</label><select id="sat"></select>
+ <label>أو رقم القمر يدويًا</label><input id="satm" type="number" inputmode="numeric" placeholder="1">
+ <label>الترددات المسجلة في الجهاز</label><select id="tp"><option value="">اختر قمرًا أولًا</option></select>
+ <div class="row"><div><label>التردد MHz</label><input id="f" type="number" inputmode="numeric" placeholder="11785"></div>
+ <div><label>Symbol rate kS/s</label><input id="sr" type="number" inputmode="numeric" placeholder="27500"></div></div>
+ <label>الاستقطاب</label><select id="pol"><option value="0">أفقي H</option><option value="1">عمودي V</option></select>
+ <button id="go">ضبط التردد</button>
+ <div id="msg" style="color:var(--mu);font-size:14px;margin-top:8px">الضبط يغيّر القناة الجارية على الجهاز.</div>
+</div>
+<div class="card">
+ <label>صفير الإشارة (ترتفع النغمة مع قوة الإشارة)</label>
+ <div class="row"><select id="src"><option value="snr">حسب SNR</option><option value="strength">حسب القوة</option></select>
+ <button id="beep" style="margin-top:0">تشغيل الصفير</button></div>
+</div>
+</div>
+
+<div id="t2" style="display:none">
+<div class="card">
+ <label>القمر</label><select id="sat2"></select>
+ <div style="color:var(--mu);font-size:15px;margin-top:8px">عدد الترددات المسجلة: <b id="cnt" style="color:var(--tx)">0</b></div>
+ <div id="tl"></div>
+</div>
+<div class="card">
+ <b>إضافة تردد جديد</b>
+ <div class="row"><div><label>MHz</label><input id="af" type="number" inputmode="numeric" placeholder="11785"></div>
+ <div><label>kS/s</label><input id="asr" type="number" inputmode="numeric" placeholder="27500"></div></div>
+ <label>الاستقطاب</label><select id="apol"><option value="0">أفقي H</option><option value="1">عمودي V</option></select>
+ <button id="add">إضافة</button>
+</div>
+<div class="card">
+ <b>نسخ احتياطي وحذف</b>
+ <div class="row" style="margin-top:10px"><button class="s" id="bk">نسخة احتياطية من الجهاز</button><button class="s" id="bj">حفظ القائمة JSON</button></div>
+ <button class="d" id="dall" style="margin-top:10px;width:100%">حذف كل ترددات هذا القمر</button>
+ <div id="msg2" style="color:var(--mu);font-size:14px;margin-top:8px">أنشئ نسخة احتياطية قبل أي حذف. حذف تردد قد يحذف قنواته.</div>
+</div>
+</div>
+<details class="card"><summary>السجل</summary><pre id="log"></pre></details>
+<script>
+const $=id=>document.getElementById(id);
+const J=async u=>(await fetch(u,{cache:'no-store'})).json();
+const W=async u=>(await fetch(u,{cache:'no-store',headers:{'X-TF':'1'}})).json();
+let ac=null,osc=null,gain=null,on=false,tl=[],sats=[];
+const pct=v=>Math.max(0,Math.min(100,v));
+function tab(n){$('t1').style.display=n==1?'':'none';$('t2').style.display=n==2?'':'none';$('b1').className=n==1?'':'off';$('b2').className=n==2?'':'off';if(n==2)loadTL();}
+$('b1').onclick=()=>tab(1);$('b2').onclick=()=>tab(2);
+async function loadSats(){
+ try{const d=await J('/api/sats');sats=d.sats||[];
+  for(const id of ['sat','sat2']){const s=$(id);s.innerHTML='';
+   sats.forEach(x=>{const o=document.createElement('option');o.value=x.id;o.textContent=x.name+' ('+x.lon+')';s.appendChild(o);});
+   if(!sats.length)s.innerHTML='<option value="">لا قائمة</option>';}
+  if(!sats.length)$('msg').textContent=d.error||'';
+ }catch(e){}
+}
+async function tps(){
+ const sat=$('satm').value||$('sat').value||1;const t=$('tp');
+ try{const d=await J('/api/tps?sat='+sat);const seen={};
+  const l=(d.tps||[]).filter(x=>{const k=x.f+'/'+x.sr+'/'+x.pol;if(seen[k])return false;seen[k]=1;return true;}).sort((a,b)=>a.f-b.f);
+  if(!l.length){t.innerHTML='<option value="">لا ترددات مسجلة — اكتبها</option>';return;}
+  t.innerHTML='<option value="">اختر تردّدًا ('+l.length+')</option>';
+  l.forEach(x=>{const o=document.createElement('option');o.value=x.f+'/'+x.sr+'/'+x.pol;o.textContent=x.f+' '+(x.pol?'V':'H')+' '+x.sr;t.appendChild(o);});
+ }catch(e){t.innerHTML='<option value="">تعذّرت القراءة</option>';}
+}
+$('tp').onchange=()=>{const v=$('tp').value.split('/');if(v.length<3)return;$('f').value=v[0];$('sr').value=v[1];$('pol').value=v[2];};
+$('sat').onchange=tps;$('satm').onchange=tps;
+function btn(t,fn,c){const b=document.createElement('button');b.textContent=t;b.className=c||'s';b.onclick=fn;return b;}
+function say(m){$('msg2').textContent=m;}
+async function loadTL(){
+ const sat=$('sat2').value;if(!sat){tl=[];renderTL();return;}
+ try{const d=await J('/api/tps?sat='+sat);tl=(d.tps||[]).sort((a,b)=>a.f-b.f);renderTL();if(!d.ok)say(d.error||'');}catch(e){say('تعذّرت القراءة');}
+}
+function renderTL(){
+ const box=$('tl');box.innerHTML='';$('cnt').textContent=tl.length;
+ tl.forEach(x=>{const r=document.createElement('div');r.className='tp';
+  const v=document.createElement('div');v.className='v';v.innerHTML='<b>'+x.f+'</b><span>'+(x.pol?'V':'H')+'</span><span style="color:var(--mu)">'+x.sr+'</span>';
+  r.append(v,btn('تعديل',()=>edit(r,x)),btn('حذف',()=>del(x),'d'));box.appendChild(r);});
+}
+function edit(r,x){
+ r.innerHTML='';const f=document.createElement('input'),s=document.createElement('input'),p=document.createElement('select');
+ f.type=s.type='number';f.value=x.f;s.value=x.sr;p.innerHTML='<option value="0">H</option><option value="1">V</option>';p.value=x.pol;
+ r.append(f,p,s,btn('حفظ',async()=>{const d=await W('/api/tp/edit?id='+x.id+'&freq='+f.value+'&sr='+s.value+'&pol='+p.value);say(d.ok?'تم الحفظ':'خطأ: '+d.error);loadTL();}),btn('إلغاء',renderTL));
+}
+async function del(x){
+ if(!confirm('حذف التردد '+x.f+' '+(x.pol?'V':'H')+' '+x.sr+'؟'))return;
+ const d=await W('/api/tp/del?id='+x.id);say(d.ok?'تم الحذف':'خطأ: '+d.error);loadTL();
+}
+$('sat2').onchange=loadTL;
+$('add').onclick=async()=>{
+ const d=await W('/api/tp/add?sat='+$('sat2').value+'&freq='+$('af').value+'&sr='+$('asr').value+'&pol='+$('apol').value);
+ say(d.ok?'تمت الإضافة':'خطأ: '+d.error);if(d.ok){$('af').value='';$('asr').value='';}loadTL();
+};
+$('dall').onclick=async()=>{
+ if(!confirm('حذف كل الترددات ('+tl.length+') لهذا القمر؟ قد تُحذف قنواتها أيضًا.'))return;
+ const d=await W('/api/tp/delsat?sat='+$('sat2').value);say(d.ok?'تم حذف كل ترددات القمر':'خطأ: '+d.error);loadTL();
+};
+$('bk').onclick=async()=>{const d=await W('/api/backup');say(d.ok?'طُلبت نسخة احتياطية إلى '+d.path:'خطأ: '+d.error);};
+$('bj').onclick=async()=>{
+ const all=[];for(const s of sats){try{const d=await J('/api/tps?sat='+s.id);all.push({sat:s,tps:d.tps||[]});}catch(e){}}
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(all,null,1)],{type:'application/json'}));
+ a.download='tellyfinder-transponders.json';document.body.appendChild(a);a.click();a.remove();say('حُفظ الملف في هاتفك');
+};
+async function tick(){
+ try{const d=await J('/api/status');
+  const c=$('conn');c.textContent=d.connected?'متصل':'غير متصل';c.style.background=d.connected?'#173b2a':'#3b1d1d';
+  $('vs').textContent=d.strength;$('bs').style.width=pct(d.strength)+'%';
+  $('vq').textContent=d.snr;$('bq').style.width=pct(d.snr)+'%';
+  $('vb').textContent=d.ber;
+  const l=$('lk');l.textContent=d.locked?'مقفول ✔':'غير مقفول';l.style.color=d.locked?'var(--ok)':'var(--bad)';
+  if(on&&osc){const q=pct($('src').value==='snr'?d.snr:d.strength);osc.frequency.value=250+q*14;gain.gain.value=d.locked?0.15:0.04;}
+ }catch(e){$('conn').textContent='لا اتصال بالجهاز';}
+}
+$('go').onclick=async()=>{
+ const sat=$('satm').value||$('sat').value||1;
+ const u='/api/lock?sat='+sat+'&freq='+$('f').value+'&sr='+$('sr').value+'&pol='+$('pol').value;
+ try{const d=await J(u);$('msg').textContent=d.ok?'أُرسل أمر الضبط':('خطأ: '+d.error);}catch(e){$('msg').textContent='فشل الطلب';}
+};
+$('beep').onclick=()=>{
+ if(!on){ac=ac||new (window.AudioContext||window.webkitAudioContext)();osc=ac.createOscillator();gain=ac.createGain();
+  osc.connect(gain);gain.connect(ac.destination);gain.gain.value=0.05;osc.start();on=true;$('beep').textContent='إيقاف الصفير';}
+ else{osc.stop();on=false;osc=null;$('beep').textContent='تشغيل الصفير';}
+};
+setInterval(tick,500);
+setInterval(async()=>{try{$('log').textContent=await(await fetch('/api/log')).text();}catch(e){}},3000);
+loadSats().then(tps);tick();
+</script></body></html>
