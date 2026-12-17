@@ -259,14 +259,58 @@ public class FinderCore {
         } catch (Throwable t) { fail("tpDelSat", t); return bad(lastError); }
     }
 
-    /** Asks TVService to export the satellite/transponder database to a file path. */
+    private static final String BK_DIR = "/sdcard/";
+    private static boolean okBackupPath(String p) {
+        return p != null && p.startsWith(BK_DIR + "tellyfinder_") && p.endsWith(".xml")
+                && p.indexOf("..") < 0 && p.indexOf('/', BK_DIR.length()) < 0;
+    }
+
+    static String newBackupPath() {
+        return BK_DIR + "tellyfinder_" + new java.text.SimpleDateFormat("yyyyMMdd_HHmmss",
+                java.util.Locale.US).format(new java.util.Date()) + ".xml";
+    }
+
+    /** Asks TVService to export the satellite/transponder database to an XML file. */
     String backup(String path) {
         Object s = svc;
         if (s == null) return bad("TVService not connected");
+        if (!okBackupPath(path)) return bad("backup path must be /sdcard/tellyfinder_*.xml");
         try {
             svcCls.getMethod("exportDatabase", String.class).invoke(s, path);
             log("exportDatabase " + path);
             return "{\"ok\":true,\"path\":" + q(path) + "}";
         } catch (Throwable t) { fail("backup", t); return bad(lastError); }
+    }
+
+    /** Asks TVService to load a backup XML back into the database (same call DTV uses for factory defaults). */
+    String restore(String path) {
+        Object s = svc;
+        if (s == null) return bad("TVService not connected");
+        if (!okBackupPath(path)) return bad("backup path must be /sdcard/tellyfinder_*.xml");
+        if (!new java.io.File(path).exists()) return bad("file not found");
+        try {
+            svcCls.getMethod("importDatabase", String.class).invoke(s, path);
+            log("importDatabase " + path);
+            return "{\"ok\":true,\"path\":" + q(path) + "}";
+        } catch (Throwable t) { fail("restore", t); return bad(lastError); }
+    }
+
+    String backupsJson() {
+        StringBuilder b = new StringBuilder("{\"ok\":true,\"files\":[");
+        java.io.File[] fs = new java.io.File(BK_DIR).listFiles();
+        boolean first = true;
+        if (fs != null) {
+            java.util.Arrays.sort(fs, new java.util.Comparator<java.io.File>() {
+                public int compare(java.io.File a, java.io.File c) { return c.getName().compareTo(a.getName()); }
+            });
+            for (java.io.File f : fs) {
+                if (!okBackupPath(f.getPath())) continue;
+                if (!first) b.append(',');
+                first = false;
+                b.append("{\"name\":").append(q(f.getName())).append(",\"path\":").append(q(f.getPath()))
+                        .append(",\"size\":").append(f.length()).append('}');
+            }
+        }
+        return b.append("]}").toString();
     }
 }

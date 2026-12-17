@@ -108,7 +108,9 @@ public class MiniHttp implements Runnable {
                 body = utf8(core.satsJson());
             } else if (path.equals("/api/tps")) {
                 body = utf8(core.tpsJson(num(q, "sat", 1)));
-            } else if (path.startsWith("/api/tp/") || path.equals("/api/backup")) {
+            } else if (path.equals("/api/backups")) {
+                body = utf8(core.backupsJson());
+            } else if (path.startsWith("/api/tp/") || path.equals("/api/backup") || path.equals("/api/restore")) {
                 if (!tf) {
                     body = utf8("{\"ok\":false,\"error\":\"missing header\"}");
                 } else if (path.equals("/api/tp/add")) {
@@ -120,8 +122,9 @@ public class MiniHttp implements Runnable {
                 } else if (path.equals("/api/tp/delsat")) {
                     body = utf8(core.tpDelSat(num(q, "sat", -1)));
                 } else if (path.equals("/api/backup")) {
-                    String bp = q.get("path");
-                    body = utf8(core.backup(bp == null || bp.length() == 0 ? "/sdcard/tellyfinder_backup.xml" : bp));
+                    body = utf8(core.backup(FinderCore.newBackupPath()));
+                } else if (path.equals("/api/restore")) {
+                    body = utf8(core.restore(q.get("path")));
                 } else {
                     write(s, 404, "text/plain", utf8("not found"));
                     return;

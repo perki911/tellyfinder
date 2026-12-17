@@ -61,6 +61,11 @@ pre{white-space:pre-wrap;color:var(--mu);font-size:13px;max-height:180px;overflo
 <div class="card">
  <b>نسخ احتياطي وحذف</b>
  <div class="row" style="margin-top:10px"><button class="s" id="bk">نسخة احتياطية من الجهاز</button><button class="s" id="bj">حفظ القائمة JSON</button></div>
+ <div class="row" style="margin-top:10px"><button class="s" id="rj" style="width:100%">استعادة من ملف JSON</button></div>
+ <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="rep" style="width:auto"> استبدال ترددات كل قمر بدل إضافة الناقص فقط</label>
+ <input type="file" id="rf" accept=".json,application/json" style="display:none">
+ <label>النسخ المحفوظة على الجهاز</label><select id="bks"><option value="">لا نسخ</option></select>
+ <button class="s" id="rs" style="margin-top:10px;width:100%">استعادة النسخة المحددة</button>
  <button class="d" id="dall" style="margin-top:10px;width:100%">حذف كل ترددات هذا القمر</button>
  <div id="msg2" style="color:var(--mu);font-size:14px;margin-top:8px">أنشئ نسخة احتياطية قبل أي حذف. حذف تردد قد يحذف قنواته.</div>
 </div>
@@ -72,7 +77,7 @@ const J=async u=>(await fetch(u,{cache:'no-store'})).json();
 const W=async u=>(await fetch(u,{cache:'no-store',headers:{'X-TF':'1'}})).json();
 let ac=null,osc=null,gain=null,on=false,tl=[],sats=[];
 const pct=v=>Math.max(0,Math.min(100,v));
-function tab(n){$('t1').style.display=n==1?'':'none';$('t2').style.display=n==2?'':'none';$('b1').className=n==1?'':'off';$('b2').className=n==2?'':'off';if(n==2)loadTL();}
+function tab(n){$('t1').style.display=n==1?'':'none';$('t2').style.display=n==2?'':'none';$('b1').className=n==1?'':'off';$('b2').className=n==2?'':'off';if(n==2){loadTL();loadBk();}}
 $('b1').onclick=()=>tab(1);$('b2').onclick=()=>tab(2);
 async function loadSats(){
  try{const d=await J('/api/sats');sats=d.sats||[];
@@ -123,11 +128,37 @@ $('dall').onclick=async()=>{
  if(!confirm('حذف كل الترددات ('+tl.length+') لهذا القمر؟ قد تُحذف قنواتها أيضًا.'))return;
  const d=await W('/api/tp/delsat?sat='+$('sat2').value);say(d.ok?'تم حذف كل ترددات القمر':'خطأ: '+d.error);loadTL();
 };
-$('bk').onclick=async()=>{const d=await W('/api/backup');say(d.ok?'طُلبت نسخة احتياطية إلى '+d.path:'خطأ: '+d.error);};
+async function loadBk(){try{const d=await J('/api/backups');const s=$('bks');s.innerHTML='';const l=d.files||[];
+ l.forEach(f=>{const o=document.createElement('option');o.value=f.path;o.textContent=f.name.replace('tellyfinder_','').replace('.xml','')+' ('+Math.round(f.size/1024)+' KB)';s.appendChild(o);});
+ if(!l.length)s.innerHTML='<option value="">لا نسخ</option>';}catch(e){}}
+$('bk').onclick=async()=>{const d=await W('/api/backup');say(d.ok?'طُلبت نسخة احتياطية: '+d.path:'خطأ: '+d.error);setTimeout(loadBk,2500);};
+$('rs').onclick=async()=>{const p=$('bks').value;if(!p){say('لا توجد نسخة محددة');return;}
+ if(!confirm('استعادة هذه النسخة؟ ستُستبدل بيانات الجهاز بمحتواها، وقد تتغير القنوات. أعد فتح DTV بعدها.'))return;
+ const d=await W('/api/restore?path='+encodeURIComponent(p));say(d.ok?'طُلبت الاستعادة. أعد فتح DTV وتحقق من القنوات':'خطأ: '+d.error);setTimeout(loadTL,2500);};
 $('bj').onclick=async()=>{
  const all=[];for(const s of sats){try{const d=await J('/api/tps?sat='+s.id);all.push({sat:s,tps:d.tps||[]});}catch(e){}}
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(all,null,1)],{type:'application/json'}));
  a.download='tellyfinder-transponders.json';document.body.appendChild(a);a.click();a.remove();say('حُفظ الملف في هاتفك');
+};
+$('rj').onclick=()=>$('rf').click();
+$('rf').onchange=async e=>{
+ const f=e.target.files[0];e.target.value='';if(!f)return;
+ let all;try{all=JSON.parse(await f.text());if(!Array.isArray(all))throw 0;}catch(x){say('الملف غير صالح');return;}
+ const rep=$('rep').checked;
+ if(!confirm((rep?'سيتم حذف ترددات كل قمر في الملف ثم إعادتها من الملف.':'ستُضاف الترددات الناقصة فقط.')+' متابعة؟'))return;
+ let add=0,skip=0,miss=0,fail=0;
+ for(const it of all){
+  const sid=it.sat&&it.sat.id;
+  if(!sats.some(x=>x.id==sid)){miss++;continue;}
+  let cur=[];try{cur=(await J('/api/tps?sat='+sid)).tps||[];}catch(x){}
+  if(rep&&cur.length){await W('/api/tp/delsat?sat='+sid);cur=[];}
+  const seen=new Set(cur.map(x=>x.f+'/'+x.sr+'/'+x.pol));
+  for(const t of (it.tps||[])){
+   const k=t.f+'/'+t.sr+'/'+t.pol;if(seen.has(k)){skip++;continue;}seen.add(k);
+   try{const d=await W('/api/tp/add?sat='+sid+'&freq='+t.f+'&sr='+t.sr+'&pol='+t.pol);if(d.ok)add++;else fail++;}catch(x){fail++;}
+  }
+ }
+ say('تمت الاستعادة: أُضيف '+add+'، موجود مسبقًا '+skip+(miss?'، أقمار غير موجودة '+miss:'')+(fail?'، فشل '+fail:''));loadTL();
 };
 async function tick(){
  try{const d=await J('/api/status');
