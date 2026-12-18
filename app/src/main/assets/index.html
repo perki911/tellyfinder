@@ -82,7 +82,7 @@ $('b1').onclick=()=>tab(1);$('b2').onclick=()=>tab(2);
 async function loadSats(){
  try{const d=await J('/api/sats');sats=d.sats||[];
   for(const id of ['sat','sat2']){const s=$(id);s.innerHTML='';
-   sats.forEach(x=>{const o=document.createElement('option');o.value=x.id;o.textContent=x.name+' ('+x.lon+')';s.appendChild(o);});
+   sats.forEach(x=>{const o=document.createElement('option');o.value=x.id;o.textContent=x.name+' #'+x.id;s.appendChild(o);});
    if(!sats.length)s.innerHTML='<option value="">لا قائمة</option>';}
   if(!sats.length)$('msg').textContent=d.error||'';
  }catch(e){}

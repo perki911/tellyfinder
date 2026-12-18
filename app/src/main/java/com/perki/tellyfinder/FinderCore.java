@@ -4,6 +4,8 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.database.Cursor;
+import android.net.Uri;
 import android.os.IBinder;
 import java.lang.reflect.Array;
 import java.lang.reflect.InvocationTargetException;
@@ -23,7 +25,7 @@ public class FinderCore {
     private final Context app;
     private Context dtvCtx;
     private ClassLoader loader;
-    private Class<?> svcCls, paramsCls, satCls;
+    private Class<?> svcCls, paramsCls;
     private volatile Object svc;
     private boolean started;
     private volatile String lastError = "";
@@ -87,7 +89,6 @@ public class FinderCore {
             loader = dtvCtx.getClassLoader();
             svcCls = loader.loadClass("com.amlogic.tvservice.ITVService");
             paramsCls = loader.loadClass("com.amlogic.tvutil.TVChannelParams");
-            satCls = loader.loadClass("com.amlogic.tvutil.TVSatellite");
             Intent i = new Intent("com.amlogic.tvservice.TVService");
             i.setPackage("com.amlogic.tvservice");
             boolean ok = app.bindService(i, conn, Context.BIND_AUTO_CREATE);
@@ -134,65 +135,60 @@ public class FinderCore {
         } catch (Throwable t) { fail("lock", t); return bad(lastError); }
     }
 
+    // ---- Database access: plain SQL through DTV's data provider (no DTV classes, so no native libs) ----
+    private static final Uri RD = Uri.parse("content://com.amlogic.tv.tvdataprovider/rd_db");
+    private static final Uri WR = Uri.parse("content://com.amlogic.tv.tvdataprovider/wr_db");
+
+    private Cursor rd(String sql) { return app.getContentResolver().query(RD, null, sql, null, null); }
+
+    private void wr(String sql) {
+        Cursor c = app.getContentResolver().query(WR, null, sql, null, null);
+        if (c != null) c.close();
+    }
+
+    private static int col(Cursor c, String name) { return c.getColumnIndex(name); }
+
     String satsJson() {
-        if (satCls == null) return "{\"ok\":false,\"sats\":[],\"error\":" + q(lastError) + "}";
+        Cursor c = null;
         try {
-            Object arr = satCls.getMethod("tvSatelliteList", Context.class).invoke(null, dtvCtx);
-            int n = arr == null ? 0 : Array.getLength(arr);
-            Method gid = satCls.getMethod("getSatelliteId");
-            Method gnm = satCls.getMethod("getSatelliteName");
-            Method lon = satCls.getMethod("selectLongitudeBySatID", Context.class, int.class);
+            c = rd("select * from sat_para_table");
+            if (c == null) return bad("data provider returned nothing");
+            int ci = col(c, "db_id"), cn = col(c, "sat_name");
             StringBuilder b = new StringBuilder("{\"ok\":true,\"sats\":[");
-            for (int i = 0; i < n; i++) {
-                Object x = Array.get(arr, i);
-                int id = ((Number) gid.invoke(x)).intValue();
-                String nm = String.valueOf(gnm.invoke(x));
-                double lo = 0;
-                try { lo = ((Number) lon.invoke(null, dtvCtx, id)).doubleValue(); } catch (Throwable ignore) { }
-                if (Double.isNaN(lo) || Double.isInfinite(lo)) lo = 0;
-                if (i > 0) b.append(',');
-                b.append("{\"id\":").append(id).append(",\"name\":").append(q(nm))
-                        .append(",\"lon\":").append(lo).append('}');
+            boolean first = true;
+            while (c.moveToNext()) {
+                if (!first) b.append(',');
+                first = false;
+                b.append("{\"id\":").append(ci >= 0 ? c.getInt(ci) : 0)
+                        .append(",\"name\":").append(q(cn >= 0 ? c.getString(cn) : "")).append('}');
             }
             return b.append("]}").toString();
         } catch (Throwable t) {
             fail("sats", t);
             return "{\"ok\":false,\"sats\":[],\"error\":" + q(lastError) + "}";
-        }
+        } finally { if (c != null) c.close(); }
     }
 
-    /** All transponders DTV saved for a satellite (table ts_table). freq in MHz, sr in kSym/s. */
+    /** All transponders DTV saved for a satellite. freq in MHz, sr in kSym/s. */
     String tpsJson(int sat) {
-        if (loader == null) return "{\"ok\":false,\"tps\":[],\"error\":" + q(lastError) + "}";
+        Cursor c = null;
         try {
-            Class<?> chCls = loader.loadClass("com.amlogic.tvutil.TVChannel");
-            Object arr = chCls.getMethod("tvChannelList", Context.class, int.class).invoke(null, dtvCtx, sat);
-            int n = arr == null ? 0 : Array.getLength(arr);
-            Method gi = chCls.getMethod("getID");
-            Method gp = chCls.getMethod("getParams");
-            Method gf = paramsCls.getMethod("getFrequency");
-            Method gs = paramsCls.getMethod("getSymbolRate");
-            Method go = paramsCls.getMethod("getPolarisation");
+            c = rd("select * from ts_table where db_sat_para_id = " + sat + " order by freq");
+            if (c == null) return bad("data provider returned nothing");
+            int ci = col(c, "db_id"), cf = col(c, "freq"), cs = col(c, "symb"), cp = col(c, "polar");
             StringBuilder b = new StringBuilder("{\"ok\":true,\"tps\":[");
             boolean first = true;
-            for (int i = 0; i < n; i++) {
-                Object ch = Array.get(arr, i);
-                Object p = gp.invoke(ch);
-                if (p == null) continue;
-                int id = ((Number) gi.invoke(ch)).intValue();
-                int f = ((Number) gf.invoke(p)).intValue() / 1000;
-                int sr = ((Number) gs.invoke(p)).intValue() / 1000;
-                int po = ((Number) go.invoke(p)).intValue();
+            while (c.moveToNext()) {
                 if (!first) b.append(',');
                 first = false;
-                b.append("{\"id\":").append(id).append(",\"f\":").append(f)
-                        .append(",\"sr\":").append(sr).append(",\"pol\":").append(po).append('}');
+                b.append("{\"id\":").append(c.getInt(ci)).append(",\"f\":").append(c.getInt(cf) / 1000)
+                        .append(",\"sr\":").append(c.getInt(cs) / 1000).append(",\"pol\":").append(c.getInt(cp)).append('}');
             }
             return b.append("]}").toString();
         } catch (Throwable t) {
             fail("tps", t);
             return "{\"ok\":false,\"tps\":[],\"error\":" + q(lastError) + "}";
-        }
+        } finally { if (c != null) c.close(); }
     }
 
     private String checkTp(int freqMHz, int srKs, int pol) {
@@ -202,58 +198,57 @@ public class FinderCore {
         return null;
     }
 
-    private Object tvChannelById(Class<?> chCls, int id) throws Exception {
-        return chCls.getMethod("selectByID", Context.class, int.class).invoke(null, dtvCtx, id);
-    }
-
-    /** Add a transponder (DTV's own constructor inserts it, or updates it if it already exists). */
+    /** Add a transponder the same way DTV does: update it if it exists, otherwise insert a row. */
     String tpAdd(int sat, int freqMHz, int srKs, int pol) {
         String e = checkTp(freqMHz, srKs, pol);
         if (e != null) return bad(e);
-        if (loader == null) return bad("not started");
+        if (paramsCls == null) return bad("not started");
+        Cursor c = null;
         try {
-            Class<?> chCls = loader.loadClass("com.amlogic.tvutil.TVChannel");
             Object p = paramsCls.getMethod("dvbsParams", Context.class, int.class, int.class, int.class, int.class)
                     .invoke(null, dtvCtx, freqMHz * 1000, srKs * 1000, sat, pol);
-            chCls.getConstructor(Context.class, paramsCls).newInstance(dtvCtx, p);
+            int mode = ((Number) paramsCls.getMethod("getMode").invoke(p)).intValue();
+            int mod = ((Number) paramsCls.getMethod("getModulation").invoke(p)).intValue();
+            int f = freqMHz * 1000, sr = srKs * 1000;
+            c = rd("select db_id from ts_table where src = " + mode + " and freq = " + f
+                    + " and db_sat_para_id = " + sat + " and polar = " + pol);
+            if (c != null && c.moveToFirst()) {
+                wr("update ts_table set symb=" + sr + ", mod=" + mod + " where db_id = " + c.getInt(0));
+            } else {
+                wr("insert into ts_table(src,freq,db_sat_para_id,polar,db_net_id,ts_id,symb,mod,bw,snr,ber,strength,std,aud_mode,flags) values("
+                        + mode + "," + f + "," + sat + "," + pol + ",-1,65535," + sr + "," + mod + ",0,0,0,0,0,0,0)");
+            }
             log("tp add sat=" + sat + " " + freqMHz + "/" + pol + "/" + srKs);
             return "{\"ok\":true}";
         } catch (Throwable t) { fail("tpAdd", t); return bad(lastError); }
+        finally { if (c != null) c.close(); }
     }
 
     String tpEdit(int id, int freqMHz, int srKs, int pol) {
         String e = checkTp(freqMHz, srKs, pol);
         if (e != null) return bad(e);
-        if (loader == null) return bad("not started");
+        if (id < 0) return bad("bad id");
         try {
-            Class<?> chCls = loader.loadClass("com.amlogic.tvutil.TVChannel");
-            Object ch = tvChannelById(chCls, id);
-            if (ch == null) return bad("transponder not found");
-            chCls.getMethod("setFrequency", int.class).invoke(ch, freqMHz * 1000);
-            chCls.getMethod("setSymbolRate", int.class).invoke(ch, srKs * 1000);
-            chCls.getMethod("setPolarisation", int.class).invoke(ch, pol);
+            wr("update ts_table set freq=" + (freqMHz * 1000) + ", symb=" + (srKs * 1000)
+                    + ", polar=" + pol + " where db_id = " + id);
             log("tp edit id=" + id + " " + freqMHz + "/" + pol + "/" + srKs);
             return "{\"ok\":true}";
         } catch (Throwable t) { fail("tpEdit", t); return bad(lastError); }
     }
 
     String tpDel(int id) {
-        if (loader == null) return bad("not started");
+        if (id < 0) return bad("bad id");
         try {
-            Class<?> chCls = loader.loadClass("com.amlogic.tvutil.TVChannel");
-            Object ch = tvChannelById(chCls, id);
-            if (ch == null) return bad("transponder not found");
-            chCls.getMethod("tvChannelDel", Context.class).invoke(ch, dtvCtx);
+            wr("delete from ts_table where db_id = " + id);
             log("tp del id=" + id);
             return "{\"ok\":true}";
         } catch (Throwable t) { fail("tpDel", t); return bad(lastError); }
     }
 
     String tpDelSat(int sat) {
-        if (loader == null) return bad("not started");
+        if (sat < 0) return bad("bad satellite");
         try {
-            Class<?> chCls = loader.loadClass("com.amlogic.tvutil.TVChannel");
-            chCls.getMethod("tvChannelDelBySatID", Context.class, int.class).invoke(null, dtvCtx, sat);
+            wr("delete from ts_table where db_sat_para_id = " + sat);
             log("tp del all sat=" + sat);
             return "{\"ok\":true}";
         } catch (Throwable t) { fail("tpDelSat", t); return bad(lastError); }
